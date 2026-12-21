@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Euclidean distance to the nearest hospital</title>
+
+<style>
+/* =====================================================================
+   1. CSS
+   Colours live in :root. To match the SIAP look of the other widgets,
+   change the variables below; nothing else needs editing.
+   ===================================================================== */
+:root {
+  --ink:    #1d2b36;   /* main text, lines, outlines            */
+  --muted:  #5b6b78;   /* secondary text                        */
+  --line:   #d5dde3;   /* borders                               */
+  --bg:     #ffffff;   /* page background                       */
+  --panel:  #f3f6f9;   /* side panel cards                      */
+  --accent: #1b6ca8;   /* buttons, focus ring, highlights       */
+  --accent-soft: #d8e8f5; /* highlighted table row              */
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 14px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+header { margin-bottom: 12px; }
+h1 { margin: 0 0 2px; font-size: 1.3rem; font-weight: 600; }
+.intro { margin: 0; color: var(--muted); max-width: 70ch; }
+.version { float: right; font-size: 0.8rem; color: var(--muted); }
+
+.app {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 16px;
+  align-items: start;
+}
+
+/* ---- map column ---- */
+.stage { border: 1px solid var(--line); background: #fff; }
+#map { display: block; width: 100%; touch-action: none; cursor: pointer; }
+#map:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.legend { margin-top: 10px; max-width: 460px; }
+.legend-bar { height: 12px; border: 1px solid var(--line); }
+.legend-labels {
+  display: flex; justify-content: space-between;
+  font-size: 0.8rem; color: var(--muted); margin-top: 2px;
+}
+.legend-title { font-size: 0.85rem; margin-bottom: 4px; }
+.hint { margin: 10px 0 0; font-size: 0.85rem; color: var(--muted); }
+
+/* ---- side panel ---- */
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.card h2 { margin: 0 0 8px; font-size: 1rem; font-weight: 600; }
+
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.row:last-child { margin-bottom: 0; }
+label { font-size: 0.9rem; }
+input[type="range"] { width: 100%; accent-color: var(--accent); }
+.range-ends { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--muted); }
+.value-out { font-weight: 600; }
+
+button, select {
+  font: inherit; font-size: 0.9rem;
+  padding: 5px 10px;
+  border: 1px solid var(--accent);
+  background: #fff; color: var(--accent);
+  border-radius: 4px; cursor: pointer;
+}
+button.primary { background: var(--accent); color: #fff; }
+button:disabled { opacity: 0.45; cursor: default; }
+button:focus-visible, select:focus-visible, input:focus-visible {
+  outline: 3px solid var(--accent); outline-offset: 2px;
+}
+select { padding: 4px 6px; }
+
+fieldset { border: 0; margin: 0; padding: 0; }
+.radio { display: block; font-size: 0.9rem; margin-bottom: 2px; }
+
+.status { font-size: 0.85rem; color: var(--muted); }
+
+/* ---- detail of the selected cell ---- */
+#detail p { margin: 4px 0; }
+#detail .cell-id { font-weight: 600; }
+#detail .formula { font-family: ui-monospace, Consolas, monospace; font-size: 0.85rem; }
+#detail .result { margin-top: 6px; }
+#detail .empty { color: var(--muted); }
+
+table { border-collapse: collapse; width: 100%; font-size: 0.85rem; margin: 6px 0; }
+th, td { text-align: right; padding: 2px 6px; border-bottom: 1px solid var(--line); }
+th:first-child, td:first-child { text-align: left; }
+tr.nearest td { background: var(--accent-soft); font-weight: 600; }
+
+.note { font-size: 0.8rem; color: var(--muted); margin: 0; }
+
+@media (max-width: 820px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+}
+</style>
+</head>
+
+<body>
+<!-- =====================================================================
+     2. HTML
+     ===================================================================== -->
+<header>
+  <span class="version">V1, Dec. 2026</span>
+  <h1>Euclidean distance to the nearest hospital</h1>
+  <p class="intro">Every raster cell gets the distance to the closest hospital cell.
+    Click a cell to see how its value is calculated, or compute the raster cell by cell.</p>
+</header>
+
+<div class="app">
+
+  <!-- ---------- map ---------- -->
+  <main>
+    <div class="stage" id="stage">
+      <canvas id="map" tabindex="0"
+        aria-label="Raster grid with five hospitals. Click a cell or use the arrow keys to select it. Drag a hospital point to move it."></canvas>
+    </div>
+
+    <div class="legend">
+      <div class="legend-title">Distance to the nearest hospital (km)</div>
+      <div class="legend-bar" id="legendBar"></div>
+      <div class="legend-labels"><span>0</span><span>20</span><span>40 or more</span></div>
+    </div>
+
+    <p class="hint">Click a cell to inspect it. Drag a hospital (black dot) to move it.
+      Blue cells are the source cells: the cells that contain a hospital.</p>
+  </main>
+
+  <!-- ---------- side panel ---------- -->
+  <aside>
+
+    <section class="card">
+      <h2>Grid</h2>
+      <label for="sizeSlider">Cell size: <span class="value-out" id="sizeOut"></span></label>
+      <input type="range" id="sizeSlider" min="0" max="5" step="1" value="2">
+      <div class="range-ends"><span>Coarse</span><span>Fine</span></div>
+
+      <div class="row" style="margin-top:8px">
+        <input type="checkbox" id="showValues" checked>
+        <label for="showValues">Show values in cells</label>
+      </div>
+
+      <fieldset>
+        <legend class="status">Colour ramp</legend>
+        <label class="radio"><input type="radio" name="ramp" value="friendly" checked> Colour-blind friendly</label>
+        <label class="radio"><input type="radio" name="ramp" value="original"> Original (green to red)</label>
+      </fieldset>
+    </section>
+
+    <section class="card">
+      <h2>Compute the raster</h2>
+      <div class="row">
+        <button id="btnPlay" class="primary" type="button">Play</button>
+        <button id="btnStep" type="button">Step</button>
+        <button id="btnFill" type="button">Fill all</button>
+        <button id="btnClear" type="button">Clear</button>
+      </div>
+      <div class="row">
+        <label for="speed">Speed</label>
+        <select id="speed">
+          <option value="2">Slow</option>
+          <option value="8" selected>Medium</option>
+          <option value="100">Fast</option>
+        </select>
+      </div>
+      <div class="status" id="status" aria-live="polite"></div>
+    </section>
+
+    <section class="card">
+      <h2>Selected cell</h2>
+      <div id="detail" aria-live="polite"></div>
+    </section>
+
+    <p class="note">Distances are measured between cell centres, in the units of the grid
+      (metres in a projected coordinate system). With coarse cells, several hospitals can fall
+      in the same source cell.</p>
+  </aside>
+</div>
+
+<script>
+/* =====================================================================
+   3. JAVASCRIPT
+   3.1 CONFIG  3.2 STATE  3.3 MATHS  3.4 DRAWING  3.5 PANEL  3.6 EVENTS
+   ===================================================================== */
+(function () {
+'use strict';
+
+/* ---------------------------------------------------------------------
+   3.1 CONFIG  (all adjustable parameters)
+   --------------------------------------------------------------------- */
+var CONFIG = {
+  areaW: 60,                          // width of the study area (km)
+  areaH: 40,                          // height of the study area (km)
+  cellSizes: [20, 10, 5, 4, 2, 1],    // slider values, coarse to fine (km); must divide areaW and areaH
+  defaultSizeIndex: 2,                // 5 km
+  dmax: 40,                           // distance (km) at the end of the colour ramp
+  hospitals: [                        // initial hospital positions (km, origin top-left)
+    { x: 47, y: 9  },
+    { x: 27, y: 21 },
+    { x: 31, y: 22 },
+    { x: 28, y: 26 },
+    { x: 14, y: 33 }
+  ],
+  ramps: {                            // colour stops: [position 0..1, colour]
+    friendly: [[0, '#fde725'], [0.25, '#5ec962'], [0.5, '#21918c'], [0.75, '#3b528b'], [1, '#440154']],
+    original: [[0, '#1a9850'], [0.12, '#ffffbf'], [0.5, '#fdae61'], [1, '#d7191c']]
+  },
+  emptyColour: '#e8edf1',             // cell not yet computed
+  sourceColour: '#cfe2f3',            // source cell not yet computed
+  ink: '#1d2b36',
+  hitRadius: 14                       // px: how close to a hospital dot a click must be to drag it
+};
+
+/* ---------------------------------------------------------------------
+   3.2 STATE
+   --------------------------------------------------------------------- */
+var state = {
+  sizeIndex: CONFIG.defaultSizeIndex,
+  hospitals: CONFIG.hospitals.map(function (h) { return { x: h.x, y: h.y }; }),
+  ramp: 'friendly',
+  showValues: true,
+  scanIndex: 0,        // number of cells computed so far (row by row)
+  selected: null,      // {r, c} or null
+  playing: false,
+  timer: null,
+  dragging: -1         // index of the hospital being dragged, or -1
+};
+
+// Derived grid values (see setGrid)
+var cs, cols, rows, N;
+var sources = [];          // source cell {r, c} of each hospital
+var sourceCells = {};      // set of source cell indices
+var values = [];           // minimum distance of every cell (km)
+
+// Canvas geometry (CSS pixels)
+var cssW = 0, cssH = 0, k = 1;   // k = pixels per km
+
+var $ = function (id) { return document.getElementById(id); };
+var canvas = $('map');
+var ctx = canvas.getContext('2d');
+
+/* ---------------------------------------------------------------------
+   3.3 MATHS
+   --------------------------------------------------------------------- */
+function hexToRgb(hex) {
+  return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+}
+
+var RAMPS = {};
+Object.keys(CONFIG.ramps).forEach(function (name) {
+  RAMPS[name] = CONFIG.ramps[name].map(function (s) { return [s[0], hexToRgb(s[1])]; });
+});
+
+// Colour of a distance value (km) on the current ramp
+function rampColour(v) {
+  var stops = RAMPS[state.ramp];
+  var t = Math.max(0, Math.min(1, v / CONFIG.dmax));
+  for (var i = 1; i < stops.length; i++) {
+    if (t <= stops[i][0]) {
+      var a = stops[i - 1], b = stops[i];
+      var f = (t - a[0]) / (b[0] - a[0]);
+      return [0, 1, 2].map(function (j) { return Math.round(a[1][j] + f * (b[1][j] - a[1][j])); });
+    }
+  }
+  return stops[stops.length - 1][1];
+}
+
+function rgbStr(c) { return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')'; }
+function isLight(c) { return (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255 > 0.55; }
+
+// Distance from cell (r, c) to every source cell, with the nearest one(s) flagged.
+// dx and dy are in cells; d is in km: d = cell size * sqrt(dx^2 + dy^2)
+function distancesFor(r, c) {
+  var list = sources.map(function (s, i) {
+    var dx = Math.abs(c - s.c), dy = Math.abs(r - s.r);
+    return { id: i + 1, r: s.r, c: s.c, dx: dx, dy: dy, d: cs * Math.sqrt(dx * dx + dy * dy) };
+  });
+  var min = Math.min.apply(null, list.map(function (e) { return e.d; }));
+  list.forEach(function (e) { e.nearest = Math.abs(e.d - min) < 1e-9; });
+  return { list: list, min: min };
+}
+
+function setGrid() {
+  cs = CONFIG.cellSizes[state.sizeIndex];
+  cols = Math.round(CONFIG.areaW / cs);
+  rows = Math.round(CONFIG.areaH / cs);
+  N = cols * rows;
+  refreshSources();
+}
+
+// Convert hospital points to source cells and recompute the whole surface
+function refreshSources() {
+  sources = state.hospitals.map(function (h) {
+    return { c: Math.min(cols - 1, Math.floor(h.x / cs)), r: Math.min(rows - 1, Math.floor(h.y / cs)) };
+  });
+  sourceCells = {};
+  sources.forEach(function (s) { sourceCells[s.r * cols + s.c] = true; });
+  values = new Array(N);
+  for (var r = 0; r < rows; r++) {
+    for (var c = 0; c < cols; c++) { values[r * cols + c] = distancesFor(r, c).min; }
+  }
+}
+
+/* ---------------------------------------------------------------------
+   3.4 DRAWING
+   --------------------------------------------------------------------- */
+function resizeCanvas() {
+  var dpr = window.devicePixelRatio || 1;
+  cssW = $('stage').clientWidth || 600;
+  cssH = Math.round(cssW * CONFIG.areaH / CONFIG.areaW);
+  canvas.style.height = cssH + 'px';
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  k = cssW / CONFIG.areaW;
+}
+
+function cellCentre(r, c) { return { x: (c + 0.5) * cs * k, y: (r + 0.5) * cs * k }; }
+
+function haloText(text, x, y, size, align) {
+  ctx.save();
+  ctx.font = '600 ' + size + 'px system-ui, sans-serif';
+  ctx.textAlign = align || 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#fff';
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = CONFIG.ink;
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
+// Line with a white halo so it stays readable on any colour
+function haloLine(x1, y1, x2, y2, width, dash) {
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+  ctx.setLineDash([]); ctx.strokeStyle = '#fff'; ctx.lineWidth = width + 3; ctx.stroke();
+  ctx.setLineDash(dash || []); ctx.strokeStyle = CONFIG.ink; ctx.lineWidth = width; ctx.stroke();
+  ctx.restore();
+}
+
+function draw() {
+  var w = cs * k, r, c, i, x, y;
+  ctx.clearRect(0, 0, cssW, cssH);
+
+  // 1. cells
+  for (r = 0; r < rows; r++) {
+    for (c = 0; c < cols; c++) {
+      i = r * cols + c; x = c * w; y = r * w;
+      var computed = i < state.scanIndex;
+      var rgb = computed ? rampColour(values[i])
+                         : hexToRgb(sourceCells[i] ? CONFIG.sourceColour : CONFIG.emptyColour);
+      ctx.fillStyle = rgbStr(rgb);
+      if (w > 6) { ctx.fillRect(x + 0.5, y + 0.5, w - 1, w - 1); } else { ctx.fillRect(x, y, w + 0.5, w + 0.5); }
+
+      // value in the cell
+      if (computed && state.showValues && w >= 34) {
+        ctx.fillStyle = isLight(rgb) ? CONFIG.ink : '#ffffff';
+        ctx.font = Math.min(13, Math.round(w * 0.28)) + 'px system-ui, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(values[i].toFixed(1), x + w / 2, y + w / 2);
+      }
+    }
+  }
+
+  // 2. outline of the source cells
+  if (w >= 8) {
+    ctx.strokeStyle = CONFIG.ink; ctx.lineWidth = 2;
+    for (r = 0; r < rows; r++) {
+      for (c = 0; c < cols; c++) {
+        if (sourceCells[r * cols + c]) { ctx.strokeRect(c * w + 1.5, r * w + 1.5, w - 3, w - 3); }
+      }
+    }
+  }
+
+  // 3. calculation for the selected cell
+  if (state.selected) { drawCalculation(state.selected.r, state.selected.c, w); }
+
+  // 4. hospital points
+  state.hospitals.forEach(function (h, idx) {
+    var px = h.x * k, py = h.y * k;
+    ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2);
+    ctx.fillStyle = CONFIG.ink; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
+    haloText(String(idx + 1), px + 11, py - 9, 12);
+  });
+}
+
+function drawCalculation(r, c, w) {
+  var info = distancesFor(r, c);
+  var from = cellCentre(r, c);
+  var seen = {};
+
+  // lines to the other source cells (thin, dashed)
+  info.list.forEach(function (e) {
+    var key = e.r + '-' + e.c;
+    if (e.nearest || seen[key] || (e.r === r && e.c === c)) { return; }
+    seen[key] = true;
+    var to = cellCentre(e.r, e.c);
+    haloLine(from.x, from.y, to.x, to.y, 1.2, [5, 4]);
+  });
+
+  // nearest source cell: right triangle with legs dx and dy
+  var near = info.list.filter(function (e) { return e.nearest; })[0];
+  if (near.d > 0) {
+    var to = cellCentre(near.r, near.c);
+    var corner = { x: to.x, y: from.y };
+    if (near.dx > 0 && near.dy > 0) {
+      haloLine(from.x, from.y, corner.x, corner.y, 1.5);
+      haloLine(corner.x, corner.y, to.x, to.y, 1.5);
+      haloText('dx = ' + near.dx, (from.x + corner.x) / 2, from.y + (near.r > r ? -12 : 12), 12);
+      haloText('dy = ' + near.dy, corner.x + (near.c > c ? -4 : 4), (corner.y + to.y) / 2, 12,
+               near.c > c ? 'right' : 'left');
+    } else if (near.dx > 0) {
+      haloText('dx = ' + near.dx, (from.x + to.x) / 2, from.y - 12, 12);
+    } else {
+      haloText('dy = ' + near.dy, from.x + 6, (from.y + to.y) / 2, 12, 'left');
+    }
+    haloLine(from.x, from.y, to.x, to.y, 3);
+    var mx = (from.x + to.x) / 2, my = (from.y + to.y) / 2;
+    haloText('d = ' + near.d.toFixed(1) + ' km', mx + (to.x >= from.x ? 8 : -8), my + (to.y >= from.y ? -10 : 10), 12,
+             to.x >= from.x ? 'left' : 'right');
+  }
+
+  // outline of the selected cell
+  ctx.save();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 6;
+  ctx.strokeRect(c * w + 2, r * w + 2, w - 4, w - 4);
+  ctx.strokeStyle = CONFIG.ink; ctx.lineWidth = 3;
+  ctx.strokeRect(c * w + 2, r * w + 2, w - 4, w - 4);
+  ctx.restore();
+}
+
+/* ---------------------------------------------------------------------
+   3.5 PANEL (labels, detail of the selected cell, buttons, legend)
+   --------------------------------------------------------------------- */
+function renderLegend() {
+  var stops = CONFIG.ramps[state.ramp].map(function (s) { return s[1] + ' ' + Math.round(s[0] * 100) + '%'; });
+  $('legendBar').style.background = 'linear-gradient(to right, ' + stops.join(', ') + ')';
+}
+
+function renderDetail() {
+  var box = $('detail');
+  if (!state.selected) {
+    box.innerHTML = '<p class="empty">Click a cell, or press Step to follow the calculation cell by cell.</p>';
+    return;
+  }
+  var r = state.selected.r, c = state.selected.c;
+  var info = distancesFor(r, c);
+  var near = info.list.filter(function (e) { return e.nearest; });
+  var ids = near.map(function (e) { return e.id; }).join(', ');
+  var html = '<p class="cell-id">Row ' + (r + 1) + ', column ' + (c + 1) + '</p>';
+
+  html += '<table><thead><tr><th>Hospital</th><th>dx</th><th>dy</th><th>d (km)</th></tr></thead><tbody>';
+  info.list.forEach(function (e) {
+    html += '<tr' + (e.nearest ? ' class="nearest"' : '') + '><td>' + e.id + '</td><td>' + e.dx +
+            '</td><td>' + e.dy + '</td><td>' + e.d.toFixed(1) + '</td></tr>';
+  });
+  html += '</tbody></table>';
+
+  var n = near[0];
+  if (n.d === 0) {
+    html += '<p class="formula">This cell contains hospital ' + ids + ': d = 0</p>';
+  } else {
+    html += '<p class="formula">d = ' + cs + ' km x sqrt(' + n.dx + '&sup2; + ' + n.dy + '&sup2;) = ' + n.d.toFixed(1) + ' km</p>';
+  }
+  html += '<p class="result"><strong>Cell value: ' + info.min.toFixed(1) + ' km</strong> (the minimum; nearest: hospital ' + ids + ')</p>';
+  box.innerHTML = html;
+}
+
+function renderControls() {
+  $('sizeOut').textContent = cs + ' km (' + cols + ' x ' + rows + ' cells)';
+  $('status').textContent = state.scanIndex + ' of ' + N + ' cells computed';
+  $('btnPlay').textContent = state.playing ? 'Pause' : 'Play';
+  var done = state.scanIndex >= N;
+  $('btnPlay').disabled = done;
+  $('btnStep').disabled = done;
+  $('btnFill').disabled = done;
+  $('btnClear').disabled = state.scanIndex === 0;
+}
+
+function renderAll() {
+  renderControls();
+  renderDetail();
+  draw();
+}
+
+/* ---------------------------------------------------------------------
+   3.6 EVENTS
+   --------------------------------------------------------------------- */
+function select(r, c) {
+  state.selected = { r: r, c: c };
+  renderAll();
+}
+
+function stopPlay() {
+  if (state.timer) { clearInterval(state.timer); state.timer = null; }
+  state.playing = false;
+}
+
+// Compute the next cell (row by row, as a raster is processed)
+function stepScan() {
+  if (state.scanIndex >= N) { stopPlay(); renderAll(); return; }
+  var i = state.scanIndex;
+  state.scanIndex++;
+  state.selected = { r: Math.floor(i / cols), c: i % cols };
+  if (state.scanIndex >= N) { stopPlay(); }
+  renderAll();
+}
+
+function startPlay() {
+  if (state.scanIndex >= N) { return; }
+  stopPlay();
+  state.playing = true;
+  state.timer = setInterval(stepScan, 1000 / Number($('speed').value));
+  renderControls();
+}
+
+function pointerPos(e) {
+  var rect = canvas.getBoundingClientRect();
+  return { x: (e.clientX - rect.left) * (cssW / rect.width), y: (e.clientY - rect.top) * (cssH / rect.height) };
+}
+
+function hospitalAt(p) {
+  var best = -1, bestD = CONFIG.hitRadius;
+  state.hospitals.forEach(function (h, i) {
+    var d = Math.hypot(h.x * k - p.x, h.y * k - p.y);
+    if (d <= bestD) { best = i; bestD = d; }
+  });
+  return best;
+}
+
+canvas.addEventListener('pointerdown', function (e) {
+  var p = pointerPos(e);
+  var h = hospitalAt(p);
+  if (h >= 0) {
+    state.dragging = h;
+    canvas.setPointerCapture(e.pointerId);
+    canvas.style.cursor = 'grabbing';
+  } else {
+    stopPlay();
+    var w = cs * k;
+    select(Math.min(rows - 1, Math.max(0, Math.floor(p.y / w))), Math.min(cols - 1, Math.max(0, Math.floor(p.x / w))));
+  }
+});
+
+canvas.addEventListener('pointermove', function (e) {
+  var p = pointerPos(e);
+  if (state.dragging >= 0) {
+    var h = state.hospitals[state.dragging];
+    h.x = Math.max(0, Math.min(CONFIG.areaW - 0.001, p.x / k));
+    h.y = Math.max(0, Math.min(CONFIG.areaH - 0.001, p.y / k));
+    refreshSources();
+    renderAll();
+  } else {
+    canvas.style.cursor = hospitalAt(p) >= 0 ? 'grab' : 'pointer';
+  }
+});
+
+function endDrag(e) {
+  if (state.dragging >= 0) {
+    state.dragging = -1;
+    if (e && canvas.hasPointerCapture && canvas.hasPointerCapture(e.pointerId)) { canvas.releasePointerCapture(e.pointerId); }
+    canvas.style.cursor = 'pointer';
+  }
+}
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+
+// Keyboard: arrow keys move the selected cell
+canvas.addEventListener('keydown', function (e) {
+  var d = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+  if (!d) { return; }
+  e.preventDefault();
+  stopPlay();
+  var cur = state.selected || { r: 0, c: 0 };
+  select(Math.min(rows - 1, Math.max(0, cur.r + d[0])), Math.min(cols - 1, Math.max(0, cur.c + d[1])));
+});
+
+$('btnPlay').addEventListener('click', function () { if (state.playing) { stopPlay(); renderControls(); } else { startPlay(); } });
+$('btnStep').addEventListener('click', function () { stopPlay(); stepScan(); });
+$('btnFill').addEventListener('click', function () { stopPlay(); state.scanIndex = N; renderAll(); });
+$('btnClear').addEventListener('click', function () { stopPlay(); state.scanIndex = 0; state.selected = null; renderAll(); });
+$('speed').addEventListener('change', function () { if (state.playing) { startPlay(); } });
+
+$('sizeSlider').addEventListener('input', function () {
+  var wasFilled = state.scanIndex >= N;
+  stopPlay();
+  state.sizeIndex = Number(this.value);
+  setGrid();
+  state.scanIndex = wasFilled ? N : 0;
+  state.selected = null;
+  renderAll();
+});
+
+$('showValues').addEventListener('change', function () { state.showValues = this.checked; draw(); });
+
+Array.prototype.forEach.call(document.querySelectorAll('input[name="ramp"]'), function (input) {
+  input.addEventListener('change', function () { state.ramp = this.value; renderLegend(); draw(); });
+});
+
+window.addEventListener('resize', function () { resizeCanvas(); draw(); });
+
+/* ---------------------------------------------------------------------
+   Start
+   --------------------------------------------------------------------- */
+$('sizeSlider').value = state.sizeIndex;
+setGrid();
+resizeCanvas();
+renderLegend();
+renderAll();
+
+})();
+</script>
+</body>
+</html>
