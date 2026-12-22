@@ -10,7 +10,7 @@ Embed in Moodle with an iframe pointing to the GitHub Pages URL.
 THE FOUR STEPS (explanation text: STEPS array in the script)
 1. Grid         cell size slider.
 2. Hospitals    click the map to place up to 5 hospitals; drag to move.
-                Each hospital point becomes a source cell (blue).
+                Each hospital point becomes a source cell (green).
 3. Distances    Play / Step / Fill all / Clear compute the raster cell by cell
                 (row by row). Click a cell or use arrow keys to see dx, dy and
                 the distance to every hospital; the nearest is highlighted.
@@ -35,9 +35,8 @@ defaultSizeIndex    starting position in cellSizes (2 = 5 km)
 dmax                distance (km) at the end of the colour ramp (40)
 maxHospitals        5
 exampleHospitals    positions used by the "Use example" button (km, origin top-left)
-ramp                colour stops of the distance ramp (currently the original green to red).
-                    Colour-blind-friendly alternative: [0,'#fde725'], [0.25,'#5ec962'],
-                    [0.5,'#21918c'], [0.75,'#3b528b'], [1,'#440154']
+ramp                colour stops of the distance ramp (yellow, orange, red).
+                    Hospitals and their source cells are green (sourceColour, hospitalColour).
 thresholdDefault    5 km;  thresholdMin / thresholdMax = slider range
 playSpeed           cells per second for Play (3)
 goodColour/lowColour  colours of 0 and 1 in the binary raster

@@ -85,7 +85,6 @@ h1 { margin: 0; font-size: 1.3rem; font-weight: 600; }
 }
 .th-marker.flip span { left: auto; right: 5px; }
 
-.threshold-box { max-width: 520px; margin-top: 12px; }
 .keys { font-size: 0.85rem; margin: 6px 0; }
 .swatch {
   display: inline-block; width: 14px; height: 14px;
@@ -180,6 +179,8 @@ tr.nearest td { background: var(--accent-soft); font-weight: 600; }
         aria-label="Raster grid. In steps 3 and 4, click a cell or use the arrow keys to select it. Drag a hospital point to move it."></canvas>
     </div>
 
+    <p class="keys" data-steps="2 3"><span class="k"><span class="swatch" style="background:#1a9850"></span>Source cell: the cell that contains a hospital</span></p>
+
     <div class="legend" id="legend" data-steps="3 4">
       <div class="legend-title">Distance to the nearest hospital (km)</div>
       <div class="legend-track">
@@ -189,16 +190,6 @@ tr.nearest td { background: var(--accent-soft); font-weight: 600; }
       <div class="legend-labels"><span>0</span><span>20</span><span>40 or more</span></div>
     </div>
 
-    <section class="card threshold-box" id="thBox" data-steps="4">
-      <h3>Low healthcare accessibility</h3>
-      <label for="thSlider">Threshold distance: <span class="value-out" id="thOut"></span></label>
-      <input type="range" id="thSlider" step="1">
-      <p class="keys">
-        <span class="k"><span class="swatch" style="background:var(--good)"></span>0: within the threshold</span>
-        <span class="k"><span class="swatch" style="background:var(--low)"></span>1: low accessibility</span>
-      </p>
-      <p class="status" id="thStats"></p>
-    </section>
   </main>
 
   <!-- ---------- right column: controls ---------- -->
@@ -241,6 +232,17 @@ tr.nearest td { background: var(--accent-soft); font-weight: 600; }
       <div id="detail" aria-live="polite"></div>
     </section>
 
+    <section class="card" id="thBox" data-steps="4">
+      <h3>Low healthcare accessibility</h3>
+      <label for="thSlider">Threshold distance: <span class="value-out" id="thOut"></span></label>
+      <input type="range" id="thSlider" step="1">
+      <p class="keys">
+        <span class="k"><span class="swatch" style="background:var(--good)"></span>0: within the threshold</span>
+        <span class="k"><span class="swatch" style="background:var(--low)"></span>1: low accessibility</span>
+      </p>
+      <p class="status" id="thStats"></p>
+    </section>
+
     <p class="note">Distances are measured between cell centres, in the units of the grid
       (metres in a projected coordinate system).</p>
   </aside>
@@ -271,13 +273,14 @@ var CONFIG = {
     { x: 28, y: 26 },
     { x: 14, y: 33 }
   ],
-  ramp: [[0, '#1a9850'], [0.12, '#ffffbf'], [0.5, '#fdae61'], [1, '#d7191c']],   // original green to red
+  ramp: [[0, '#ffffb2'], [0.25, '#fecc5c'], [0.5, '#fd8d3c'], [0.75, '#f03b20'], [1, '#bd0026']],   // yellow, orange, red
   thresholdDefault: 5,                // km
   thresholdMin: 1,
   thresholdMax: 40,
   playSpeed: 3,                       // cells per second when pressing Play
   emptyColour: '#e8edf1',             // cell not yet computed
-  sourceColour: '#cfe2f3',            // source cell not yet computed
+  sourceColour: '#1a9850',            // source cells (cells containing a hospital): green
+  hospitalColour: '#0b5d2c',          // hospital point: dark green
   goodColour: '#e9f7d9',              // binary raster: 0
   lowColour: '#c6c6c6',               // binary raster: 1
   ink: '#1d2b36',
@@ -291,7 +294,7 @@ var STEPS = [
           'smaller cells give more detail but more cells to compute. Move the cell size slider to change the grid.' },
   { title: '2. Place the hospitals',
     text: 'Hospitals are points. To work with a raster, each hospital is converted into a source cell: ' +
-          'the cell that contains it (blue). Click the map to place up to 5 hospitals, and drag a hospital to move it. ' +
+          'the cell that contains it (green). Click the map to place up to 5 hospitals, and drag a hospital to move it. ' +
           'With coarse cells, several hospitals can fall in the same source cell.' },
   { title: '3. Compute the distance raster',
     text: 'For each cell, the distance to a source cell is d = cell size x sqrt(dx\u00B2 + dy\u00B2), ' +
@@ -471,7 +474,11 @@ function draw() {
       var rgb, text = null, computed = false;
       if (state.step >= 3) { computed = state.step === 4 || i < state.scanIndex; }
 
-      if (computed && state.step === 4) {
+      if (state.step >= 2 && state.step < 4 && sourceCells[i]) {
+        // source cell: always green (distance 0)
+        rgb = hexToRgb(CONFIG.sourceColour);
+        if (computed) { text = values[i].toFixed(1); }
+      } else if (computed && state.step === 4) {
         var b = binaryOf(values[i]);
         rgb = hexToRgb(b ? CONFIG.lowColour : CONFIG.goodColour);
         text = String(b);
@@ -479,7 +486,7 @@ function draw() {
         rgb = rampColour(values[i]);
         text = values[i].toFixed(1);
       } else {
-        rgb = hexToRgb(state.step >= 2 && sourceCells[i] ? CONFIG.sourceColour : CONFIG.emptyColour);
+        rgb = hexToRgb(CONFIG.emptyColour);
       }
 
       ctx.fillStyle = rgbStr(rgb);
@@ -512,8 +519,8 @@ function draw() {
     state.hospitals.forEach(function (h, idx) {
       var px = h.x * k, py = h.y * k;
       ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2);
-      ctx.fillStyle = CONFIG.ink; ctx.fill();
-      ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
+      ctx.fillStyle = CONFIG.hospitalColour; ctx.fill();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff'; ctx.stroke();
       haloText(String(idx + 1), px + 11, py - 9, 12);
     });
   }
